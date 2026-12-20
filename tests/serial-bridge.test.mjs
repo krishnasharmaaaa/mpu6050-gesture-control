@@ -64,14 +64,16 @@ describe('createSerialBridge', () => {
     bridge.stop();
   });
 
-  it('writes valid OS actions to stdin and rejects unknown actions', () => {
+  it('writes valid OS actions with optional strength to stdin and rejects unknown actions', () => {
     const { spawnFn, children } = createMockSpawn();
     const bridge = createSerialBridge({ port: 'COM4', spawnFn });
     bridge.start();
 
     bridge.sendAction('SCROLL_UP');
+    bridge.sendAction('SCROLL_DOWN', 3);
+    bridge.sendAction('VOL_UP', 2);
     bridge.sendAction('VOL_DOWN');
-    assert.deepEqual(children[0].written, ['SCROLL_UP\n', 'VOL_DOWN\n']);
+    assert.deepEqual(children[0].written, ['SCROLL_UP 1\n', 'SCROLL_DOWN 3\n', 'VOL_UP 2\n', 'VOL_DOWN 1\n']);
     assert.throws(() => bridge.sendAction('SHUTDOWN'), /Invalid action/);
     bridge.stop();
   });

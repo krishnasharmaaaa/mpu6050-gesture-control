@@ -139,11 +139,21 @@ try {
   while ($running) {
     while ([WinInput]::TryDequeueCommand([ref]$cmd)) {
       if ($null -eq $cmd) { continue }
-      switch ($cmd.Trim()) {
-        "SCROLL_UP"   { [WinInput]::Scroll(120) }
-        "SCROLL_DOWN" { [WinInput]::Scroll(-120) }
-        "VOL_UP"      { [WinInput]::VolumeUp() }
-        "VOL_DOWN"    { [WinInput]::VolumeDown() }
+      $parts = $cmd.Trim().Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+      if ($parts.Length -eq 0) { continue }
+      $op = $parts[0]
+      $strength = 1
+      if ($parts.Length -ge 2) {
+        $parsed = 1
+        if ([int]::TryParse($parts[1], [ref]$parsed)) {
+          $strength = [Math]::Min(5, [Math]::Max(1, $parsed))
+        }
+      }
+      switch ($op) {
+        "SCROLL_UP"   { [WinInput]::Scroll(120 * $strength) }
+        "SCROLL_DOWN" { [WinInput]::Scroll(-120 * $strength) }
+        "VOL_UP"      { for ($i = 0; $i -lt $strength; $i++) { [WinInput]::VolumeUp() } }
+        "VOL_DOWN"    { for ($i = 0; $i -lt $strength; $i++) { [WinInput]::VolumeDown() } }
         "PORTS"       { Emit-Ports }
         "EXIT"        { $running = $false }
       }

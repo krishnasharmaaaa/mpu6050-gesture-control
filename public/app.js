@@ -14,10 +14,17 @@ const els = {
   gestureBanner: document.getElementById('gestureBanner'),
   deadzoneInput: document.getElementById('deadzoneInput'),
   deadzoneVal: document.getElementById('deadzoneVal'),
+  scrollSensInput: document.getElementById('scrollSensInput'),
+  scrollSensVal: document.getElementById('scrollSensVal'),
+  volSensInput: document.getElementById('volSensInput'),
+  volSensVal: document.getElementById('volSensVal'),
+  smoothingInput: document.getElementById('smoothingInput'),
+  smoothingVal: document.getElementById('smoothingVal'),
   scrollCdInput: document.getElementById('scrollCdInput'),
   scrollCdVal: document.getElementById('scrollCdVal'),
   volCdInput: document.getElementById('volCdInput'),
   volCdVal: document.getElementById('volCdVal'),
+  proportional: document.getElementById('proportional'),
   invertPitch: document.getElementById('invertPitch'),
   invertRoll: document.getElementById('invertRoll'),
   logList: document.getElementById('logList'),
@@ -107,10 +114,17 @@ function renderConfig(config) {
   els.deadzoneRing.style.width = `${ringPct}%`;
   els.deadzoneRing.style.height = `${ringPct}%`;
 
+  els.scrollSensInput.value = config.scrollSensitivity ?? 2;
+  els.scrollSensVal.textContent = `${config.scrollSensitivity ?? 2}x`;
+  els.volSensInput.value = config.volumeSensitivity ?? 1;
+  els.volSensVal.textContent = `${config.volumeSensitivity ?? 1}x`;
+  els.smoothingInput.value = config.smoothing ?? 0.65;
+  els.smoothingVal.textContent = Number(config.smoothing ?? 0.65).toFixed(2);
   els.scrollCdInput.value = config.scrollCooldownMs;
   els.scrollCdVal.textContent = `${config.scrollCooldownMs} ms`;
   els.volCdInput.value = config.volumeCooldownMs;
   els.volCdVal.textContent = `${config.volumeCooldownMs} ms`;
+  els.proportional.checked = config.proportional !== false;
   els.invertPitch.checked = Boolean(config.invertPitch);
   els.invertRoll.checked = Boolean(config.invertRoll);
 }
@@ -129,7 +143,8 @@ function renderTelemetry(evaluation, sensorStatus) {
   els.tiltDot.style.top = `${yPct}%`;
 
   const g = evaluation.gesture || 'NEUTRAL';
-  els.gestureBanner.textContent = GESTURE_LABELS[g] || g;
+  const strengthText = evaluation.strength ? ` x${evaluation.strength}` : '';
+  els.gestureBanner.textContent = `${GESTURE_LABELS[g] || g}${g === 'NEUTRAL' ? '' : strengthText}`;
   els.gestureBanner.className = `gesture-banner ${g === 'NEUTRAL' ? 'gesture-neutral' : 'gesture-active'}`;
 
   if (sensorStatus?.raw) {
@@ -188,6 +203,24 @@ els.deadzoneInput.addEventListener('input', () => {
 els.deadzoneInput.addEventListener('change', () => {
   postJson('/api/config', { deadzoneDeg: Number(els.deadzoneInput.value) }).catch(() => {});
 });
+els.scrollSensInput.addEventListener('input', () => {
+  els.scrollSensVal.textContent = `${els.scrollSensInput.value}x`;
+});
+els.scrollSensInput.addEventListener('change', () => {
+  postJson('/api/config', { scrollSensitivity: Number(els.scrollSensInput.value) }).catch(() => {});
+});
+els.volSensInput.addEventListener('input', () => {
+  els.volSensVal.textContent = `${els.volSensInput.value}x`;
+});
+els.volSensInput.addEventListener('change', () => {
+  postJson('/api/config', { volumeSensitivity: Number(els.volSensInput.value) }).catch(() => {});
+});
+els.smoothingInput.addEventListener('input', () => {
+  els.smoothingVal.textContent = Number(els.smoothingInput.value).toFixed(2);
+});
+els.smoothingInput.addEventListener('change', () => {
+  postJson('/api/config', { smoothing: Number(els.smoothingInput.value) }).catch(() => {});
+});
 els.scrollCdInput.addEventListener('input', () => {
   els.scrollCdVal.textContent = `${els.scrollCdInput.value} ms`;
 });
@@ -199,6 +232,9 @@ els.volCdInput.addEventListener('input', () => {
 });
 els.volCdInput.addEventListener('change', () => {
   postJson('/api/config', { volumeCooldownMs: Number(els.volCdInput.value) }).catch(() => {});
+});
+els.proportional.addEventListener('change', () => {
+  postJson('/api/config', { proportional: els.proportional.checked }).catch(() => {});
 });
 els.invertPitch.addEventListener('change', () => {
   postJson('/api/config', { invertPitch: els.invertPitch.checked }).catch(() => {});

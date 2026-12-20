@@ -167,15 +167,16 @@ export function createSerialBridge({
     return currentPort;
   }
 
-  function sendAction(action) {
+  function sendAction(action, strength = 1) {
     if (!ACTION_SET.has(action)) {
       throw new Error(`Invalid action: ${action}`);
     }
+    const safeStrength = Number.isFinite(strength) ? Math.min(5, Math.max(1, Math.round(strength))) : 1;
     if (!child?.stdin?.writable) {
       return false;
     }
     try {
-      child.stdin.write(`${action}\n`);
+      child.stdin.write(`${action} ${safeStrength}\n`);
       return true;
     } catch {
       return false;

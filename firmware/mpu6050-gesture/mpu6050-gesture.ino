@@ -3,57 +3,108 @@
 
 const uint8_t MPU_ADDR_PRIMARY = 0x68;
 const uint8_t MPU_ADDR_ALT = 0x69;
-const uint8_t REG_PWR_MGMT_1 = 0x6B;
+const uint8_t REG_CONFIG = 0x1A;
+const uint8_t REG_GYRO_CONFIG = 0x1B;
+const uint8_t REG_ACCEL_CONFIG = 0x1C;
 const uint8_t REG_ACCEL_XOUT_H = 0x3B;
+const uint8_t REG_PWR_MGMT_1 = 0x6B;
 
-const unsigned long SAMPLE_INTERVAL_MS = 30;
+const unsigned long SAMPLE_INTERVAL_MS = 20; // 50 Hz
 const unsigned long REPROBE_INTERVAL_MS = 1000;
-const float COMPLEMENTARY_ALPHA = 0.96f;
+const float COMPLEMENTARY_ALPHA = 0.90f;
 const float RAD_TO_DEG_F = 57.2957795f;
+const uint8_t GYRO_CAL_SAMPLES = 25;
 
 uint8_t activeAddr = 0;
 bool sensorReady = false;
 float pitchDeg = 0.0f;
 float rollDeg = 0.0f;
+float gxBias = 0.0f;
+float gyBias = 0.0f;
+float gzBias = 0.0f;
 bool filterSeeded = false;
 
 unsigned long lastSampleMs = 0;
 unsigned long lastProbeMs = 0;
 
-bool probeAndWakeMpu(uint8_t addr) {
-#if defined(WIRE_HAS_TIMEOUT)
-  Wire.clearWireTimeoutFlag();
-#endif
-  Wire.beginTransmission(addr);
-  Wire.write(REG_PWR_MGMT_1);
-  Wire.write(0x00); // Wake MPU6050 from sleep mode
-  if (Wire.endTransmission(true) != 0) {
-    return false;
-  }
+int16_t readInt16() {
+  uint8_t hi = Wire.read();
+  uint8_t lo = Wire.read();
+  return (int16_t)(((uint16_t)hi << 8) | lo);
+}
 
-  delay(15);
+bool writeReg(uint8_t addr, uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  Wire.write(val);
+  return Wire.endTransmission(true) == 0;
+}
+
+bool readMpuBurst(uint8_t addr, int16_t &ax, int16_t &ay, int16_t &az, int16_t &gx, int16_t &gy, int16_t &gz) {
   Wire.beginTransmission(addr);
   Wire.write(REG_ACCEL_XOUT_H);
   if (Wire.endTransmission(true) != 0) {
     return false;
   }
-  uint8_t count = Wire.requestFrom(addr, (uint8_t)14, (uint8_t)true);
-  if (count != 14) {
+  if (Wire.requestFrom(addr, (uint8_t)14, (uint8_t)true) != 14) {
     return false;
   }
-  for (uint8_t i = 0; i < 14; i++) {
-    (void)Wire.read();
+  ax = readInt16();
+  ay = readInt16();
+  az = readInt16();
+  (void)readInt16(); // temperature unused
+  gx = readInt16();
+  gy = readInt16();
+  gz = readInt16();
+  return true;
+}
+
+bool probeAndConfigureMpu(uint8_t addr) {
+#if defined(WIRE_HAS_TIMEOUT)
+  Wire.clearWireTimeoutFlag();
+#endif
+  // Wake and select X-gyro PLL clock for stability
+  if (!writeReg(addr, REG_PWR_MGMT_1, 0x01)) {
+    return false;
   }
+  delay(20);
+
+  // 44 Hz hardware Digital Low-Pass Filter, +-250 deg/s gyro, +-2g accel
+  if (!writeReg(addr, REG_CONFIG, 0x03)) return false;
+  if (!writeReg(addr, REG_GYRO_CONFIG, 0x00)) return false;
+  if (!writeReg(addr, REG_ACCEL_CONFIG, 0x00)) return false;
+
+  long sumGx = 0, sumGy = 0, sumGz = 0;
+  uint8_t valid = 0;
+  int16_t ax, ay, az, gx, gy, gz;
+  for (uint8_t i = 0; i < GYRO_CAL_SAMPLES; i++) {
+    if (readMpuBurst(addr, ax, ay, az, gx, gy, gz)) {
+      sumGx += gx;
+      sumGy += gy;
+      sumGz += gz;
+      valid++;
+    }
+    delay(8);
+  }
+  if (valid < 10) {
+    return false;
+  }
+
+  gxBias = (sumGx / (float)valid) / 131.0f;
+  gyBias = (sumGy / (float)valid) / 131.0f;
+  gzBias = (sumGz / (float)valid) / 131.0f;
   return true;
 }
 
 bool detectMpu() {
-  if (probeAndWakeMpu(MPU_ADDR_PRIMARY)) {
+  if (probeAndConfigureMpu(MPU_ADDR_PRIMARY)) {
     activeAddr = MPU_ADDR_PRIMARY;
+    lastSampleMs = millis();
     return true;
   }
-  if (probeAndWakeMpu(MPU_ADDR_ALT)) {
+  if (probeAndConfigureMpu(MPU_ADDR_ALT)) {
     activeAddr = MPU_ADDR_ALT;
+    lastSampleMs = millis();
     return true;
   }
   activeAddr = 0;
@@ -98,12 +149,6 @@ void emitNoMpuDiagnostic() {
   Serial.println(F(")\"}"));
 }
 
-int16_t readInt16() {
-  uint8_t hi = Wire.read();
-  uint8_t lo = Wire.read();
-  return (int16_t)(((uint16_t)hi << 8) | lo);
-}
-
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);
@@ -142,48 +187,44 @@ void loop() {
 
   float dt = (now - lastSampleMs) / 1000.0f;
   lastSampleMs = now;
+  if (dt < 0.001f) dt = 0.001f;
+  if (dt > 0.1f) dt = 0.1f;
 
-  Wire.beginTransmission(activeAddr);
-  Wire.write(REG_ACCEL_XOUT_H);
-  if (Wire.endTransmission(true) != 0) {
+  int16_t axRaw, ayRaw, azRaw, gxRaw, gyRaw, gzRaw;
+  if (!readMpuBurst(activeAddr, axRaw, ayRaw, azRaw, gxRaw, gyRaw, gzRaw)) {
     sensorReady = false;
     lastProbeMs = now;
     emitNoMpuDiagnostic();
     return;
   }
-
-  uint8_t received = Wire.requestFrom(activeAddr, (uint8_t)14, (uint8_t)true);
-  if (received != 14) {
-    sensorReady = false;
-    lastProbeMs = now;
-    emitNoMpuDiagnostic();
-    return;
-  }
-
-  int16_t axRaw = readInt16();
-  int16_t ayRaw = readInt16();
-  int16_t azRaw = readInt16();
-  (void)readInt16(); // temperature register unused
-  int16_t gxRaw = readInt16();
-  int16_t gyRaw = readInt16();
-  int16_t gzRaw = readInt16();
 
   float ax = axRaw / 16384.0f;
   float ay = ayRaw / 16384.0f;
   float az = azRaw / 16384.0f;
-  float gx = gxRaw / 131.0f;
-  float gy = gyRaw / 131.0f;
-  float gz = gzRaw / 131.0f;
+  float gxRawDeg = gxRaw / 131.0f;
+  float gyRawDeg = gyRaw / 131.0f;
+  float gzRawDeg = gzRaw / 131.0f;
+
+  float gx = gxRawDeg - gxBias;
+  float gy = gyRawDeg - gyBias;
+  float gz = gzRawDeg - gzBias;
+
+  // Gentle online bias tracking when sensor is stationary
+  if (fabsf(gx) < 2.5f && fabsf(gy) < 2.5f && fabsf(gz) < 2.5f) {
+    gxBias = 0.995f * gxBias + 0.005f * gxRawDeg;
+    gyBias = 0.995f * gyBias + 0.005f * gyRawDeg;
+    gzBias = 0.995f * gzBias + 0.005f * gzRawDeg;
+  }
 
   float accelPitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG_F;
-  float accelRoll = atan2f(ay, az) * RAD_TO_DEG_F;
+  float accelRoll = atan2f(ay, sqrtf(ax * ax + az * az)) * RAD_TO_DEG_F;
 
   if (!filterSeeded) {
     pitchDeg = accelPitch;
     rollDeg = accelRoll;
     filterSeeded = true;
   } else {
-    pitchDeg = COMPLEMENTARY_ALPHA * (pitchDeg + gy * dt) + (1.0f - COMPLEMENTARY_ALPHA) * accelPitch;
+    pitchDeg = COMPLEMENTARY_ALPHA * (pitchDeg - gy * dt) + (1.0f - COMPLEMENTARY_ALPHA) * accelPitch;
     rollDeg = COMPLEMENTARY_ALPHA * (rollDeg + gx * dt) + (1.0f - COMPLEMENTARY_ALPHA) * accelRoll;
   }
 
@@ -196,16 +237,16 @@ void loop() {
   Serial.print(F(",\"roll\":"));
   Serial.print(rollDeg, 2);
   Serial.print(F(",\"ax\":"));
-  Serial.print(ax, 3);
+  Serial.print(ax, 2);
   Serial.print(F(",\"ay\":"));
-  Serial.print(ay, 3);
+  Serial.print(ay, 2);
   Serial.print(F(",\"az\":"));
-  Serial.print(az, 3);
+  Serial.print(az, 2);
   Serial.print(F(",\"gx\":"));
-  Serial.print(gx, 2);
+  Serial.print(gx, 1);
   Serial.print(F(",\"gy\":"));
-  Serial.print(gy, 2);
+  Serial.print(gy, 1);
   Serial.print(F(",\"gz\":"));
-  Serial.print(gz, 2);
+  Serial.print(gz, 1);
   Serial.println(F("}"));
 }

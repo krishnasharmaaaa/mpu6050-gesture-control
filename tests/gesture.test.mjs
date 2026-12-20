@@ -34,10 +34,14 @@ describe('createGestureEngine', () => {
     assert.equal(DEFAULT_CONFIG.deadzoneDeg, 18);
     assert.equal(DEFAULT_CONFIG.scrollCooldownMs, 180);
     assert.equal(DEFAULT_CONFIG.volumeCooldownMs, 220);
+    assert.equal(DEFAULT_CONFIG.scrollSensitivity, 2);
+    assert.equal(DEFAULT_CONFIG.volumeSensitivity, 1);
+    assert.equal(DEFAULT_CONFIG.smoothing, 0.65);
+    assert.equal(DEFAULT_CONFIG.proportional, true);
   });
 
   it('detects neutral inside deadzone and directional gestures outside deadzone', () => {
-    const engine = createGestureEngine({ liveControl: true });
+    const engine = createGestureEngine({ liveControl: true, smoothing: 1 });
     assert.equal(engine.evaluate({ pitch: 10, roll: -10 }, 1000).gesture, 'NEUTRAL');
     assert.equal(engine.evaluate({ pitch: 25, roll: 0 }, 1500).action, 'SCROLL_UP');
     assert.equal(engine.evaluate({ pitch: -25, roll: 0 }, 2000).action, 'SCROLL_DOWN');
@@ -46,7 +50,7 @@ describe('createGestureEngine', () => {
   });
 
   it('applies dominant-axis lock when both pitch and roll exceed deadzone', () => {
-    const engine = createGestureEngine({ liveControl: true });
+    const engine = createGestureEngine({ liveControl: true, smoothing: 1 });
     const pitchDom = engine.evaluate({ pitch: 30, roll: 22 }, 1000);
     assert.equal(pitchDom.gesture, 'SCROLL_UP');
     assert.equal(pitchDom.action, 'SCROLL_UP');
@@ -81,7 +85,7 @@ describe('createGestureEngine', () => {
     assert.equal(preview.gesture, 'SCROLL_UP');
     assert.equal(preview.action, null);
 
-    const live = createGestureEngine({ liveControl: true });
+    const live = createGestureEngine({ liveControl: true, smoothing: 1 });
     assert.equal(live.evaluate({ pitch: 25, roll: 0 }, 1000).action, 'SCROLL_UP');
     assert.equal(live.evaluate({ pitch: 25, roll: 0 }, 1100).action, null);
     assert.equal(live.evaluate({ pitch: 25, roll: 0 }, 1200).action, 'SCROLL_UP');
@@ -92,7 +96,7 @@ describe('createGestureEngine', () => {
   });
 
   it('supports calibrate() zeroing, axis inversion, and safe NaN handling', () => {
-    const engine = createGestureEngine({ liveControl: true, invertPitch: true, invertRoll: true });
+    const engine = createGestureEngine({ liveControl: true, smoothing: 1, invertPitch: true, invertRoll: true });
     engine.evaluate({ pitch: 20, roll: -10 }, 1000);
     engine.calibrate();
 
@@ -116,5 +120,18 @@ describe('createGestureEngine', () => {
     const badRoll = engine.evaluate({ pitch: 45, roll: Number.NaN }, 2200);
     assert.equal(badRoll.gesture, 'NEUTRAL');
     assert.equal(badRoll.rawPitch, 45);
+  });
+
+  it('applies EMA smoothing and computes proportional action strength', () => {
+    const smoothed = createGestureEngine({ liveControl: true, smoothing: 0.5, scrollSensitivity: 2, proportional: true });
+    const s1 = smoothed.evaluate({ pitch: 0, roll: 0 }, 1000);
+    assert.equal(s1.pitch, 0);
+    const s2 = smoothed.evaluate({ pitch: 40, roll: 0 }, 1200);
+    assert.equal(s2.pitch, 20);
+    assert.equal(s2.action, 'SCROLL_UP');
+    assert.ok(s2.strength >= 2);
+
+    const steep = smoothed.evaluate({ pitch: 80, roll: 0 }, 1500);
+    assert.ok(steep.strength > s2.strength);
   });
 });

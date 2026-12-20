@@ -100,13 +100,20 @@ function validateConfigPatch(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new HttpError(400, 'Request body must be a JSON object');
   }
-  const numFields = ['deadzoneDeg', 'scrollCooldownMs', 'volumeCooldownMs'];
+  const numFields = [
+    'deadzoneDeg',
+    'scrollCooldownMs',
+    'volumeCooldownMs',
+    'scrollSensitivity',
+    'volumeSensitivity',
+    'smoothing',
+  ];
   for (const field of numFields) {
     if (field in body && (typeof body[field] !== 'number' || !Number.isFinite(body[field]))) {
       throw new HttpError(400, `${field} must be a finite number`);
     }
   }
-  const boolFields = ['invertPitch', 'invertRoll', 'liveControl'];
+  const boolFields = ['invertPitch', 'invertRoll', 'liveControl', 'proportional'];
   for (const field of boolFields) {
     if (field in body && typeof body[field] !== 'boolean') {
       throw new HttpError(400, `${field} must be a boolean`);
@@ -238,9 +245,10 @@ export function createAppServer({
       };
 
       if (evaluation.action) {
-        const sent = bridge.sendAction(evaluation.action);
+        const strength = evaluation.strength || 1;
+        const sent = bridge.sendAction(evaluation.action, strength);
         if (sent) {
-          addLog('action', `LIVE ${evaluation.action} (pitch ${evaluation.pitch}°, roll ${evaluation.roll}°)`);
+          addLog('action', `LIVE ${evaluation.action} x${strength} (pitch ${evaluation.pitch}°, roll ${evaluation.roll}°)`);
         }
       }
 
@@ -327,9 +335,12 @@ export function createAppServer({
         if (!body || typeof body !== 'object' || Array.isArray(body) || !VALID_ACTION_SET.has(body.action)) {
           return sendJson(res, 400, { error: 'Invalid action' });
         }
-        const dispatched = bridge.sendAction(body.action);
-        addLog('test', `Manual test: ${body.action}`);
-        return sendJson(res, 200, { ok: true, action: body.action, dispatched });
+        const strength = typeof body.strength === 'number' && Number.isFinite(body.strength)
+          ? Math.min(5, Math.max(1, Math.round(body.strength)))
+          : 1;
+        const dispatched = bridge.sendAction(body.action, strength);
+        addLog('test', `Manual test: ${body.action} x${strength}`);
+        return sendJson(res, 200, { ok: true, action: body.action, strength, dispatched });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
       }

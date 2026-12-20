@@ -3,6 +3,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   deadzoneDeg: 18,
   scrollCooldownMs: 180,
   volumeCooldownMs: 220,
+  scrollSensitivity: 2,
+  volumeSensitivity: 1,
+  smoothing: 0.65,
+  proportional: true,
   invertPitch: false,
   invertRoll: false,
   liveControl: false,
@@ -47,9 +51,13 @@ function round2(n) {
   return Math.round(n * 100) / 100 || 0;
 }
 
+function clampInt(val, min, max) {
+  return Math.min(max, Math.max(min, Math.round(val)));
+}
+
 /**
- * Creates a stateful gesture evaluator with zero calibration, deadzone,
- * dominant-axis lock, per-action cooldown, and liveControl gating.
+ * Creates a stateful gesture evaluator with zero calibration, EMA smoothing,
+ * deadzone, dominant-axis lock, proportional sensitivity, cooldowns, and liveControl gating.
  * @param {Partial<typeof DEFAULT_CONFIG>} [initialConfig]
  */
 export function createGestureEngine(initialConfig = {}) {
@@ -58,11 +66,15 @@ export function createGestureEngine(initialConfig = {}) {
   let zeroRoll = 0;
   let lastRawPitch = 0;
   let lastRawRoll = 0;
+  let emaPitch = 0;
+  let emaRoll = 0;
+  let emaSeeded = false;
   let lastScrollAt = -Infinity;
   let lastVolumeAt = -Infinity;
   let lastEvaluation = {
     gesture: 'NEUTRAL',
     action: null,
+    strength: 0,
     pitch: 0,
     roll: 0,
     rawPitch: 0,
@@ -80,6 +92,16 @@ export function createGestureEngine(initialConfig = {}) {
     if (Number.isFinite(patch.volumeCooldownMs)) {
       config.volumeCooldownMs = Math.min(2000, Math.max(50, Number(patch.volumeCooldownMs)));
     }
+    if (Number.isFinite(patch.scrollSensitivity)) {
+      config.scrollSensitivity = clampInt(Number(patch.scrollSensitivity), 1, 5);
+    }
+    if (Number.isFinite(patch.volumeSensitivity)) {
+      config.volumeSensitivity = clampInt(Number(patch.volumeSensitivity), 1, 5);
+    }
+    if (Number.isFinite(patch.smoothing)) {
+      config.smoothing = Math.min(1, Math.max(0.1, Number(patch.smoothing)));
+    }
+    if (typeof patch.proportional === 'boolean') config.proportional = patch.proportional;
     if (typeof patch.invertPitch === 'boolean') config.invertPitch = patch.invertPitch;
     if (typeof patch.invertRoll === 'boolean') config.invertRoll = patch.invertRoll;
     if (typeof patch.liveControl === 'boolean') config.liveControl = patch.liveControl;
@@ -91,7 +113,16 @@ export function createGestureEngine(initialConfig = {}) {
   function calibrate() {
     zeroPitch = lastRawPitch;
     zeroRoll = lastRawRoll;
+    emaPitch = 0;
+    emaRoll = 0;
+    emaSeeded = true;
     return { zeroPitch, zeroRoll };
+  }
+
+  function computeStrength(excessDeg, baseSensitivity) {
+    if (!config.proportional) return baseSensitivity;
+    const bonus = Math.floor(Math.max(0, excessDeg) / 14);
+    return clampInt(baseSensitivity + bonus, 1, 5);
   }
 
   function evaluate(sample, nowMs = Date.now()) {
@@ -99,6 +130,7 @@ export function createGestureEngine(initialConfig = {}) {
       return {
         gesture: 'NEUTRAL',
         action: null,
+        strength: 0,
         pitch: 0,
         roll: 0,
         rawPitch: lastRawPitch,
@@ -109,37 +141,57 @@ export function createGestureEngine(initialConfig = {}) {
     lastRawPitch = sample.pitch;
     lastRawRoll = sample.roll;
 
-    const pitch = round2((sample.pitch - zeroPitch) * (config.invertPitch ? -1 : 1));
-    const roll = round2((sample.roll - zeroRoll) * (config.invertRoll ? -1 : 1));
+    const targetPitch = (sample.pitch - zeroPitch) * (config.invertPitch ? -1 : 1);
+    const targetRoll = (sample.roll - zeroRoll) * (config.invertRoll ? -1 : 1);
+
+    if (!emaSeeded || config.smoothing >= 1) {
+      emaPitch = targetPitch;
+      emaRoll = targetRoll;
+      emaSeeded = true;
+    } else {
+      const a = config.smoothing;
+      emaPitch = a * targetPitch + (1 - a) * emaPitch;
+      emaRoll = a * targetRoll + (1 - a) * emaRoll;
+    }
+
+    const pitch = round2(emaPitch);
+    const roll = round2(emaRoll);
 
     const absPitch = Math.abs(pitch);
     const absRoll = Math.abs(roll);
     const dz = config.deadzoneDeg;
 
     let gesture = 'NEUTRAL';
+    let candidateStrength = 0;
     if (absPitch >= dz || absRoll >= dz) {
       if (absPitch >= absRoll) {
         gesture = pitch > 0 ? 'SCROLL_UP' : 'SCROLL_DOWN';
+        candidateStrength = computeStrength(absPitch - dz, config.scrollSensitivity);
       } else {
         gesture = roll > 0 ? 'VOL_UP' : 'VOL_DOWN';
+        candidateStrength = computeStrength(absRoll - dz, config.volumeSensitivity);
       }
     }
 
     let action = null;
+    let strength = 0;
     if (config.liveControl && gesture !== 'NEUTRAL') {
       const isScroll = gesture === 'SCROLL_UP' || gesture === 'SCROLL_DOWN';
       if (isScroll && nowMs - lastScrollAt >= config.scrollCooldownMs) {
         lastScrollAt = nowMs;
         action = gesture;
+        strength = candidateStrength;
       } else if (!isScroll && nowMs - lastVolumeAt >= config.volumeCooldownMs) {
         lastVolumeAt = nowMs;
         action = gesture;
+        strength = candidateStrength;
       }
     }
 
     lastEvaluation = {
       gesture,
       action,
+      strength,
       pitch,
       roll,
       rawPitch: lastRawPitch,
@@ -149,9 +201,13 @@ export function createGestureEngine(initialConfig = {}) {
   }
 
   function resetEvaluation() {
+    emaPitch = 0;
+    emaRoll = 0;
+    emaSeeded = false;
     lastEvaluation = {
       gesture: 'NEUTRAL',
       action: null,
+      strength: 0,
       pitch: 0,
       roll: 0,
       rawPitch: lastRawPitch,

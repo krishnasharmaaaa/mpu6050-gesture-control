@@ -84,7 +84,7 @@ describe('createAppServer', () => {
     const cfgRes = await fetch(`${url}/api/config`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ liveControl: true, deadzoneDeg: 15 }),
+      body: JSON.stringify({ liveControl: true, deadzoneDeg: 15, smoothing: 1 }),
     });
     assert.equal(cfgRes.status, 200);
     const cfgJson = await cfgRes.json();
@@ -204,6 +204,18 @@ describe('createAppServer', () => {
       body: JSON.stringify({ deadzoneDeg: 'abc', liveControl: 'true' }),
     });
     assert.equal(badTypes.status, 400);
+
+    const sensCfg = await fetch(`${url}/api/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scrollSensitivity: 4, volumeSensitivity: 2, smoothing: 0.5, proportional: false }),
+    });
+    assert.equal(sensCfg.status, 200);
+    const sensJson = await sensCfg.json();
+    assert.equal(sensJson.config.scrollSensitivity, 4);
+    assert.equal(sensJson.config.volumeSensitivity, 2);
+    assert.equal(sensJson.config.smoothing, 0.5);
+    assert.equal(sensJson.config.proportional, false);
 
     const bigBody = await fetch(`${url}/api/config`, {
       method: 'POST',
