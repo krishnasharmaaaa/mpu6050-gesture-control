@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MPU6050 Gesture Checker &amp; Controller</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>MPU6050 Gesture Checker</h1>
+      <span id="statusBadge" class="badge badge-warn">Connecting...</span>
+    </div>
+
+    <div class="topbar-controls">
+      <label class="port-picker">
+        <span>Port</span>
+        <select id="portSelect"></select>
+      </label>
+      <button id="reconnectBtn" class="btn btn-secondary" type="button">Reconnect</button>
+
+      <label class="mode-toggle" title="Keep OFF to test gestures without moving your screen or volume">
+        <input id="liveToggle" type="checkbox" />
+        <span class="mode-pill">
+          <span class="mode-dot"></span>
+          <span id="modeLabel">Test Only</span>
+        </span>
+      </label>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <div class="card-head">
+        <h2>Live Tilt Visualizer</h2>
+        <span id="sensorAddr" class="mono muted">--</span>
+      </div>
+
+      <div class="tilt-pad" id="tiltPad">
+        <span class="axis-label axis-top">Scroll Up (+Pitch)</span>
+        <span class="axis-label axis-bottom">Scroll Down (-Pitch)</span>
+        <span class="axis-label axis-left">Vol - (-Roll)</span>
+        <span class="axis-label axis-right">Vol + (+Roll)</span>
+        <div id="deadzoneRing" class="deadzone-ring"></div>
+        <div id="tiltDot" class="tilt-dot"></div>
+      </div>
+
+      <div class="readouts">
+        <div class="stat">
+          <span class="stat-label">Pitch (Scroll)</span>
+          <span id="pitchVal" class="stat-value mono">0.0°</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Roll (Volume)</span>
+          <span id="rollVal" class="stat-value mono">0.0°</span>
+        </div>
+      </div>
+
+      <div id="rawTelemetry" class="raw-line mono muted">
+        Waiting for MPU6050 JSON stream at 115200 baud...
+      </div>
+
+      <details class="wiring-box">
+        <summary>Arduino Uno ↔ MPU6050 Wiring Check</summary>
+        <div class="wiring-grid mono">
+          <span>VCC → 5V</span>
+          <span>GND → GND</span>
+          <span>SDA → A4</span>
+          <span>SCL → A5</span>
+        </div>
+        <p class="muted small">
+          If status shows <code>COM_BUSY</code>, close Arduino IDE's Serial Monitor tab and click Reconnect.
+        </p>
+      </details>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Detected Gesture &amp; Controls</h2>
+        <button id="calibrateBtn" class="btn btn-primary" type="button">Calibrate Zero</button>
+      </div>
+
+      <div id="gestureBanner" class="gesture-banner gesture-neutral">NEUTRAL</div>
+
+      <div class="tuning">
+        <label class="slider-row">
+          <span>Deadzone <strong id="deadzoneVal" class="mono">18°</strong></span>
+          <input id="deadzoneInput" type="range" min="5" max="45" step="1" value="18" />
+        </label>
+
+        <label class="slider-row">
+          <span>Scroll Cooldown <strong id="scrollCdVal" class="mono">180 ms</strong></span>
+          <input id="scrollCdInput" type="range" min="80" max="600" step="20" value="180" />
+        </label>
+
+        <label class="slider-row">
+          <span>Volume Cooldown <strong id="volCdVal" class="mono">220 ms</strong></span>
+          <input id="volCdInput" type="range" min="80" max="600" step="20" value="220" />
+        </label>
+
+        <div class="checkboxes">
+          <label><input id="invertPitch" type="checkbox" /> Invert Pitch (Scroll)</label>
+          <label><input id="invertRoll" type="checkbox" /> Invert Roll (Volume)</label>
+        </div>
+      </div>
+
+      <div class="manual-test">
+        <h3>Manual Windows Action Test</h3>
+        <div class="test-buttons">
+          <button class="btn btn-secondary" data-action="SCROLL_UP" type="button">Scroll Up</button>
+          <button class="btn btn-secondary" data-action="SCROLL_DOWN" type="button">Scroll Down</button>
+          <button class="btn btn-secondary" data-action="VOL_UP" type="button">Vol Up</button>
+          <button class="btn btn-secondary" data-action="VOL_DOWN" type="button">Vol Down</button>
+        </div>
+      </div>
+
+      <div class="log-box">
+        <h3>Recent Activity</h3>
+        <ul id="logList" class="log-list mono"></ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
