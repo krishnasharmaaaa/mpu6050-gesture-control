@@ -21,6 +21,9 @@ unsigned long lastSampleMs = 0;
 unsigned long lastProbeMs = 0;
 
 bool probeAndWakeMpu(uint8_t addr) {
+#if defined(WIRE_HAS_TIMEOUT)
+  Wire.clearWireTimeoutFlag();
+#endif
   Wire.beginTransmission(addr);
   Wire.write(REG_PWR_MGMT_1);
   Wire.write(0x00); // Wake MPU6050 from sleep mode
@@ -28,10 +31,10 @@ bool probeAndWakeMpu(uint8_t addr) {
     return false;
   }
 
-  delay(10);
+  delay(15);
   Wire.beginTransmission(addr);
   Wire.write(REG_ACCEL_XOUT_H);
-  if (Wire.endTransmission(false) != 0) {
+  if (Wire.endTransmission(true) != 0) {
     return false;
   }
   uint8_t count = Wire.requestFrom(addr, (uint8_t)14, (uint8_t)true);
@@ -57,10 +60,48 @@ bool detectMpu() {
   return false;
 }
 
+void emitNoMpuDiagnostic() {
+#if defined(WIRE_HAS_TIMEOUT)
+  Wire.clearWireTimeoutFlag();
+#endif
+  uint8_t foundCount = 0;
+  bool timedOut = false;
+
+  Serial.print(F("{\"ok\":false,\"err\":\"NO_MPU6050 ("));
+  for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
+    Wire.beginTransmission(addr);
+    uint8_t err = Wire.endTransmission(true);
+#if defined(WIRE_HAS_TIMEOUT)
+    if (Wire.getWireTimeoutFlag()) {
+      Wire.clearWireTimeoutFlag();
+      timedOut = true;
+      break;
+    }
+#endif
+    if (err == 0) {
+      if (foundCount == 0) {
+        Serial.print(F("I2C:"));
+      } else {
+        Serial.print(F(","));
+      }
+      Serial.print(F("0x"));
+      if (addr < 16) Serial.print('0');
+      Serial.print(addr, HEX);
+      foundCount++;
+    }
+  }
+  if (timedOut) {
+    Serial.print(F("I2C_BUS_TIMEOUT"));
+  } else if (foundCount == 0) {
+    Serial.print(F("no I2C devices"));
+  }
+  Serial.println(F(")\"}"));
+}
+
 int16_t readInt16() {
   uint8_t hi = Wire.read();
   uint8_t lo = Wire.read();
-  return (int16_t)((hi << 8) | lo);
+  return (int16_t)(((uint16_t)hi << 8) | lo);
 }
 
 void setup() {
@@ -69,7 +110,7 @@ void setup() {
 
   Serial.begin(115200);
   Wire.begin();
-  Wire.setClock(400000UL);
+  Wire.setClock(100000UL);
 #if defined(WIRE_HAS_TIMEOUT)
   Wire.setWireTimeout(3000, true);
 #endif
@@ -89,7 +130,7 @@ void loop() {
       sensorReady = detectMpu();
       filterSeeded = false;
       if (!sensorReady) {
-        Serial.println(F("{\"ok\":false,\"err\":\"NO_MPU6050\"}"));
+        emitNoMpuDiagnostic();
       }
     }
     return;
@@ -104,10 +145,10 @@ void loop() {
 
   Wire.beginTransmission(activeAddr);
   Wire.write(REG_ACCEL_XOUT_H);
-  if (Wire.endTransmission(false) != 0) {
+  if (Wire.endTransmission(true) != 0) {
     sensorReady = false;
     lastProbeMs = now;
-    Serial.println(F("{\"ok\":false,\"err\":\"NO_MPU6050\"}"));
+    emitNoMpuDiagnostic();
     return;
   }
 
@@ -115,7 +156,7 @@ void loop() {
   if (received != 14) {
     sensorReady = false;
     lastProbeMs = now;
-    Serial.println(F("{\"ok\":false,\"err\":\"NO_MPU6050\"}"));
+    emitNoMpuDiagnostic();
     return;
   }
 
