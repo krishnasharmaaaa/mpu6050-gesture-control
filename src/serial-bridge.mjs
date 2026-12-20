@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -31,6 +32,8 @@ export function createSerialBridge({
   let currentPort = port.trim().toUpperCase();
   let child = null;
   let stdoutBuffer = '';
+  let stdoutDecoder = new StringDecoder('utf8');
+  let stderrDecoder = new StringDecoder('utf8');
   let lastKnownPorts = [];
   const listeners = new Set();
 
@@ -41,7 +44,8 @@ export function createSerialBridge({
   }
 
   function handleChunk(chunk) {
-    stdoutBuffer += chunk.toString('utf8');
+    const text = typeof chunk === 'string' ? chunk : stdoutDecoder.write(chunk);
+    stdoutBuffer += text;
     let newlineIdx = stdoutBuffer.indexOf('\n');
     while (newlineIdx !== -1) {
       const line = stdoutBuffer.slice(0, newlineIdx).trim();
@@ -64,6 +68,9 @@ export function createSerialBridge({
   function start() {
     if (child) return;
     stdoutBuffer = '';
+    stdoutDecoder = new StringDecoder('utf8');
+    stderrDecoder = new StringDecoder('utf8');
+
     const args = [
       '-NoProfile',
       '-ExecutionPolicy',
@@ -75,45 +82,87 @@ export function createSerialBridge({
       '-Baud',
       String(baud),
     ];
-    const spawned = spawnFn('powershell.exe', args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+
+    let spawned;
+    try {
+      spawned = spawnFn('powershell.exe', args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (err) {
+      emit({ event: 'status', status: 'BRIDGE_ERROR', port: currentPort, message: err.message });
+      return;
+    }
+
     child = spawned;
 
     spawned.stdout?.on('data', handleChunk);
     spawned.stderr?.on('data', (errChunk) => {
-      const text = errChunk.toString('utf8').trim();
+      const text = (typeof errChunk === 'string' ? errChunk : stderrDecoder.write(errChunk)).trim();
       if (text) {
         emit({ event: 'bridge_stderr', message: text });
       }
     });
+    spawned.stdin?.on('error', (err) => {
+      emit({ event: 'bridge_stderr', message: `stdin error: ${err.message}` });
+    });
+    spawned.on('error', (err) => {
+      if (child === spawned) {
+        child = null;
+      }
+      emit({ event: 'status', status: 'BRIDGE_ERROR', port: currentPort, message: err.message });
+    });
     spawned.on('exit', (code) => {
       if (child === spawned) {
         child = null;
-        emit({ event: 'exit', code });
+      }
+      emit({ event: 'exit', code });
+    });
+  }
+
+  function stop(graceMs = 600) {
+    if (!child) return Promise.resolve();
+    const target = child;
+    child = null;
+
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(killTimer);
+        resolve();
+      };
+
+      target.once('exit', finish);
+      const killTimer = setTimeout(() => {
+        try {
+          target.kill();
+        } catch {
+          // Ignore already-dead process
+        }
+        finish();
+      }, graceMs);
+
+      try {
+        if (target.stdin?.writable) {
+          target.stdin.write('EXIT\n');
+          target.stdin.end();
+        } else {
+          target.kill();
+        }
+      } catch {
+        target.kill();
       }
     });
   }
 
-  function stop() {
-    if (!child) return;
-    const target = child;
-    child = null;
-    try {
-      target.stdin?.write('EXIT\n');
-    } catch {
-      // Ignore broken pipe during shutdown
-    }
-    target.kill();
-  }
-
-  function setPort(nextPort) {
+  async function setPort(nextPort) {
     if (!isValidComPort(nextPort)) {
       throw new Error(`Invalid COM port: ${nextPort}`);
     }
     currentPort = nextPort.trim().toUpperCase();
-    stop();
+    await stop();
     start();
     return currentPort;
   }
@@ -125,13 +174,21 @@ export function createSerialBridge({
     if (!child?.stdin?.writable) {
       return false;
     }
-    child.stdin.write(`${action}\n`);
-    return true;
+    try {
+      child.stdin.write(`${action}\n`);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function listPorts() {
     if (child?.stdin?.writable) {
-      child.stdin.write('PORTS\n');
+      try {
+        child.stdin.write('PORTS\n');
+      } catch {
+        // Ignore write error if closing
+      }
     }
     return [...lastKnownPorts];
   }

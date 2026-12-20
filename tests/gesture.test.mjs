@@ -21,6 +21,7 @@ describe('parseSerialLine', () => {
     assert.deepEqual(parseSerialLine('{"ok":true,"pitch":'), { type: 'invalid' });
     assert.deepEqual(parseSerialLine('{"ok":true,"pitch":"bad","roll":0}'), { type: 'invalid' });
     assert.deepEqual(parseSerialLine('{"ok":true,"pitch":1e999,"roll":0}'), { type: 'invalid' });
+    assert.deepEqual(parseSerialLine('{"ok":false}'), { type: 'sensor_error', err: 'SENSOR_ERROR' });
   });
 });
 
@@ -46,9 +47,32 @@ describe('createGestureEngine', () => {
 
   it('applies dominant-axis lock when both pitch and roll exceed deadzone', () => {
     const engine = createGestureEngine({ liveControl: true });
-    const res = engine.evaluate({ pitch: 30, roll: 22 }, 1000);
-    assert.equal(res.gesture, 'SCROLL_UP');
-    assert.equal(res.action, 'SCROLL_UP');
+    const pitchDom = engine.evaluate({ pitch: 30, roll: 22 }, 1000);
+    assert.equal(pitchDom.gesture, 'SCROLL_UP');
+    assert.equal(pitchDom.action, 'SCROLL_UP');
+
+    const rollDom = engine.evaluate({ pitch: 22, roll: 30 }, 1500);
+    assert.equal(rollDom.gesture, 'VOL_UP');
+    assert.equal(rollDom.action, 'VOL_UP');
+
+    const negPitchDom = engine.evaluate({ pitch: -30, roll: -22 }, 2000);
+    assert.equal(negPitchDom.gesture, 'SCROLL_DOWN');
+    assert.equal(negPitchDom.action, 'SCROLL_DOWN');
+
+    const tie = engine.evaluate({ pitch: 25, roll: 25 }, 2500);
+    assert.equal(tie.gesture, 'SCROLL_UP');
+    assert.equal(tie.action, 'SCROLL_UP');
+  });
+
+  it('handles 33 Hz sample bursts respecting scroll cooldown', () => {
+    const engine = createGestureEngine({ liveControl: true });
+    const firedAt = [];
+    for (let i = 0; i < 10; i++) {
+      const now = 1000 + i * 30;
+      const res = engine.evaluate({ pitch: 28, roll: 0 }, now);
+      if (res.action) firedAt.push(now);
+    }
+    assert.deepEqual(firedAt, [1000, 1180]);
   });
 
   it('suppresses OS actions when liveControl is false or inside cooldown', () => {
@@ -84,5 +108,13 @@ describe('createGestureEngine', () => {
     const bad = engine.evaluate({ pitch: Number.NaN, roll: 30 }, 2000);
     assert.equal(bad.gesture, 'NEUTRAL');
     assert.equal(bad.action, null);
+
+    const badInf = engine.evaluate({ pitch: Infinity, roll: 30 }, 2100);
+    assert.equal(badInf.gesture, 'NEUTRAL');
+    assert.equal(badInf.action, null);
+
+    const badRoll = engine.evaluate({ pitch: 45, roll: Number.NaN }, 2200);
+    assert.equal(badRoll.gesture, 'NEUTRAL');
+    assert.equal(badRoll.rawPitch, 45);
   });
 });

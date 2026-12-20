@@ -76,18 +76,82 @@ describe('createSerialBridge', () => {
     bridge.stop();
   });
 
-  it('restarts bridge on setPort and rejects malformed port names', () => {
+  it('restarts bridge on setPort and rejects malformed port names', async () => {
     const { spawnFn, calls, children } = createMockSpawn();
     const bridge = createSerialBridge({ port: 'COM4', spawnFn });
     bridge.start();
     assert.equal(calls.length, 1);
 
-    bridge.setPort('com5');
+    await bridge.setPort('com5');
     assert.equal(children[0].killed, true);
     assert.equal(calls.length, 2);
     assert.ok(calls[1].args.includes('COM5'));
 
-    assert.throws(() => bridge.setPort('COM4 && whoami'), /Invalid COM port/);
-    bridge.stop();
+    await assert.rejects(() => bridge.setPort('COM4 && whoami'), /Invalid COM port/);
+    await bridge.stop();
+  });
+
+  it('handles chunked stdout JSON, bridge_stderr, exit, and child/stdin errors safely', async () => {
+    const { spawnFn, children } = createMockSpawn();
+    const bridge = createSerialBridge({ port: 'COM4', spawnFn });
+    const messages = [];
+    bridge.onMessage((msg) => messages.push(msg));
+    bridge.start();
+
+    // Split JSON across two chunks
+    children[0].stdout.write('{"event":"status","status":"COM_NOT_FOUND",');
+    children[0].stdout.write('"port":"COM4"}\n');
+    children[0].stderr.write('ps failure\n');
+    children[0].stdin.emit('error', new Error('EPIPE'));
+    children[0].emit('error', new Error('ENOENT'));
+
+    assert.equal(messages.some((m) => m.event === 'status' && m.status === 'COM_NOT_FOUND'), true);
+    assert.equal(messages.some((m) => m.event === 'bridge_stderr'), true);
+    assert.equal(messages.some((m) => m.event === 'status' && m.status === 'BRIDGE_ERROR'), true);
+    await bridge.stop();
+  });
+
+  it('awaits old process exit cleanly in setPort without COM_BUSY race', async () => {
+    const { spawnFn, children } = createMockSpawn();
+    const bridge = createSerialBridge({ port: 'COM4', spawnFn });
+    bridge.start();
+
+    const setPromise = bridge.setPort('COM5');
+    await setPromise;
+    assert.equal(children.length, 2);
+    assert.equal(children[0].killed, true);
+    await bridge.stop();
+  });
+
+  it('runs real win-bridge.ps1 against COM250, responds to PORTS, and exits on EXIT', async () => {
+    const bridge = createSerialBridge({ port: 'COM250', baud: 115200 });
+    const events = [];
+    bridge.onMessage((msg) => events.push(msg));
+    bridge.start();
+
+    const waitFor = (pred, timeoutMs = 8000) => new Promise((resolve, reject) => {
+      const start = Date.now();
+      const timer = setInterval(() => {
+        const hit = events.find(pred);
+        if (hit) {
+          clearInterval(timer);
+          resolve(hit);
+        } else if (Date.now() - start > timeoutMs) {
+          clearInterval(timer);
+          reject(new Error(`Timed out waiting for event. Got: ${JSON.stringify(events)}`));
+        }
+      }, 30);
+    });
+
+    const status = await waitFor((e) => e.event === 'status');
+    assert.equal(status.status, 'COM_NOT_FOUND');
+
+    const beforeCount = events.filter((e) => e.event === 'ports').length;
+    bridge.listPorts();
+    await waitFor(() => events.filter((e) => e.event === 'ports').length > beforeCount);
+
+    await bridge.stop();
+    const exitEvt = await waitFor((e) => e.event === 'exit');
+    assert.equal(exitEvt.code, 0);
   });
 });

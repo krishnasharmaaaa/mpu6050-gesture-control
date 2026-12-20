@@ -142,4 +142,101 @@ describe('createAppServer', () => {
     assert.equal(goodAction.status, 200);
     assert.deepEqual(bridge.sentActions, ['VOL_UP']);
   });
+
+  it('resets stale gesture and sensor state on NO_MPU6050, COM_BUSY, and bridge exit', async () => {
+    const bridge = createMockBridge();
+    const engine = createGestureEngine({ liveControl: true });
+    activeServer = createAppServer({ host: '127.0.0.1', port: 0, bridge, engine });
+    const { url } = await activeServer.listen();
+
+    bridge.emitMock({ event: 'status', status: 'OPEN_OK', port: 'COM4', message: 'Connected' });
+    bridge.emitMock({ event: 'serial', line: '{"ok":true,"addr":"0x68","pitch":30,"roll":0}' });
+    let state = await (await fetch(`${url}/api/state`)).json();
+    assert.equal(state.sensorStatus.ok, true);
+    assert.equal(state.lastEvaluation.gesture, 'SCROLL_UP');
+
+    bridge.emitMock({ event: 'serial', line: '{"ok":false,"err":"NO_MPU6050"}' });
+    state = await (await fetch(`${url}/api/state`)).json();
+    assert.equal(state.sensorStatus.ok, false);
+    assert.equal(state.lastEvaluation.gesture, 'NEUTRAL');
+
+    bridge.emitMock({ event: 'serial', line: '{"ok":true,"addr":"0x68","pitch":30,"roll":0}' });
+    bridge.emitMock({ event: 'status', status: 'COM_BUSY', port: 'COM4', message: 'Busy' });
+    state = await (await fetch(`${url}/api/state`)).json();
+    assert.equal(state.sensorStatus.ok, false);
+    assert.equal(state.lastEvaluation.gesture, 'NEUTRAL');
+
+    bridge.emitMock({ event: 'exit', code: 1 });
+    state = await (await fetch(`${url}/api/state`)).json();
+    assert.equal(state.serialStatus.status, 'BRIDGE_EXITED');
+  });
+
+  it('enforces Host/Origin/Content-Type checks, strict JSON validation, and path safety', async () => {
+    const bridge = createMockBridge();
+    const engine = createGestureEngine();
+    activeServer = createAppServer({ host: '127.0.0.1', port: 0, bridge, engine });
+    const { url } = await activeServer.listen();
+
+    const csrfRes = await fetch(`${url}/api/test-action`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', origin: 'https://evil.example' },
+      body: '{"action":"VOL_UP"}',
+    });
+    assert.equal(csrfRes.status, 403);
+
+    const badCt = await fetch(`${url}/api/test-action`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: '{"action":"VOL_UP"}',
+    });
+    assert.equal(badCt.status, 415);
+
+    const nullBody = await fetch(`${url}/api/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'null',
+    });
+    assert.equal(nullBody.status, 400);
+
+    const badTypes = await fetch(`${url}/api/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deadzoneDeg: 'abc', liveControl: 'true' }),
+    });
+    assert.equal(badTypes.status, 400);
+
+    const bigBody = await fetch(`${url}/api/config`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pad: 'x'.repeat(20000) }),
+    });
+    assert.equal(bigBody.status, 413);
+
+    const trav = await fetch(`${url}/../package.json`);
+    assert.ok(trav.status === 403 || trav.status === 404);
+  });
+
+  it('streams SSE snapshot and telemetry without log spam on unchanged logs', async () => {
+    const bridge = createMockBridge();
+    const engine = createGestureEngine();
+    activeServer = createAppServer({ host: '127.0.0.1', port: 0, bridge, engine });
+    const { url } = await activeServer.listen();
+
+    const sseRes = await fetch(`${url}/events`);
+    assert.equal(sseRes.status, 200);
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder();
+
+    const first = await reader.read();
+    const firstText = decoder.decode(first.value);
+    assert.match(firstText, /event: snapshot/);
+
+    bridge.emitMock({ event: 'serial', line: '{"ok":true,"addr":"0x68","pitch":5,"roll":0}' });
+    const second = await reader.read();
+    const secondText = decoder.decode(second.value);
+    assert.match(secondText, /event: telemetry/);
+    assert.doesNotMatch(secondText, /recentLogs/);
+
+    await reader.cancel();
+  });
 });

@@ -148,6 +148,18 @@ export function createGestureEngine(initialConfig = {}) {
     return lastEvaluation;
   }
 
+  function resetEvaluation() {
+    lastEvaluation = {
+      gesture: 'NEUTRAL',
+      action: null,
+      pitch: 0,
+      roll: 0,
+      rawPitch: lastRawPitch,
+      rawRoll: lastRawRoll,
+    };
+    return lastEvaluation;
+  }
+
   function getState() {
     return {
       config: { ...config },
@@ -159,6 +171,7 @@ export function createGestureEngine(initialConfig = {}) {
   return {
     evaluate,
     calibrate,
+    resetEvaluation,
     updateConfig,
     getState,
   };

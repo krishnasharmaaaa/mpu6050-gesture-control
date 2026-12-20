@@ -31,13 +31,35 @@ const GESTURE_LABELS = {
   VOL_DOWN: 'VOLUME DOWN',
 };
 
+let lastSnapshot = null;
+
+function appendClientError(msg) {
+  const li = document.createElement('li');
+  const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
+  li.textContent = `[${time}] UI Error: ${msg}`;
+  els.logList.prepend(li);
+}
+
 async function postJson(url, body = {}) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return res.json();
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload.error || `HTTP ${res.status}`);
+    }
+    return payload;
+  } catch (err) {
+    appendClientError(err.message);
+    if (lastSnapshot) {
+      renderConfig(lastSnapshot.config);
+      renderPorts(lastSnapshot.ports, lastSnapshot.serialStatus?.port);
+    }
+    throw err;
+  }
 }
 
 function renderPorts(ports = [], activePort = 'COM4') {
@@ -127,8 +149,6 @@ function renderLogs(logs = []) {
   }
 }
 
-let lastSnapshot = null;
-
 function applySnapshot(snap) {
   lastSnapshot = snap;
   renderPorts(snap.ports, snap.serialStatus?.port);
@@ -145,56 +165,53 @@ events.addEventListener('ports', (e) => {
   const { ports } = JSON.parse(e.data);
   renderPorts(ports, lastSnapshot?.serialStatus?.port);
 });
-events.addEventListener('status', (e) => {
-  const { serialStatus, recentLogs } = JSON.parse(e.data);
-  if (lastSnapshot) lastSnapshot.serialStatus = serialStatus;
-  renderStatus(serialStatus, lastSnapshot?.sensorStatus);
+events.addEventListener('log', (e) => {
+  const { recentLogs } = JSON.parse(e.data);
   renderLogs(recentLogs);
 });
 events.addEventListener('telemetry', (e) => {
-  const { sensorStatus, evaluation, recentLogs } = JSON.parse(e.data);
+  const { sensorStatus, evaluation } = JSON.parse(e.data);
   if (lastSnapshot) {
     lastSnapshot.sensorStatus = sensorStatus;
     lastSnapshot.lastEvaluation = evaluation;
   }
   renderStatus(lastSnapshot?.serialStatus, sensorStatus);
   renderTelemetry(evaluation, sensorStatus);
-  renderLogs(recentLogs);
 });
 
 els.liveToggle.addEventListener('change', () => {
-  postJson('/api/config', { liveControl: els.liveToggle.checked });
+  postJson('/api/config', { liveControl: els.liveToggle.checked }).catch(() => {});
 });
 els.deadzoneInput.addEventListener('input', () => {
   els.deadzoneVal.textContent = `${els.deadzoneInput.value}°`;
 });
 els.deadzoneInput.addEventListener('change', () => {
-  postJson('/api/config', { deadzoneDeg: Number(els.deadzoneInput.value) });
+  postJson('/api/config', { deadzoneDeg: Number(els.deadzoneInput.value) }).catch(() => {});
 });
 els.scrollCdInput.addEventListener('input', () => {
   els.scrollCdVal.textContent = `${els.scrollCdInput.value} ms`;
 });
 els.scrollCdInput.addEventListener('change', () => {
-  postJson('/api/config', { scrollCooldownMs: Number(els.scrollCdInput.value) });
+  postJson('/api/config', { scrollCooldownMs: Number(els.scrollCdInput.value) }).catch(() => {});
 });
 els.volCdInput.addEventListener('input', () => {
   els.volCdVal.textContent = `${els.volCdInput.value} ms`;
 });
 els.volCdInput.addEventListener('change', () => {
-  postJson('/api/config', { volumeCooldownMs: Number(els.volCdInput.value) });
+  postJson('/api/config', { volumeCooldownMs: Number(els.volCdInput.value) }).catch(() => {});
 });
 els.invertPitch.addEventListener('change', () => {
-  postJson('/api/config', { invertPitch: els.invertPitch.checked });
+  postJson('/api/config', { invertPitch: els.invertPitch.checked }).catch(() => {});
 });
 els.invertRoll.addEventListener('change', () => {
-  postJson('/api/config', { invertRoll: els.invertRoll.checked });
+  postJson('/api/config', { invertRoll: els.invertRoll.checked }).catch(() => {});
 });
-els.calibrateBtn.addEventListener('click', () => postJson('/api/calibrate'));
-els.portSelect.addEventListener('change', () => postJson('/api/port', { port: els.portSelect.value }));
-els.reconnectBtn.addEventListener('click', () => postJson('/api/reconnect'));
+els.calibrateBtn.addEventListener('click', () => postJson('/api/calibrate').catch(() => {}));
+els.portSelect.addEventListener('change', () => postJson('/api/port', { port: els.portSelect.value }).catch(() => {}));
+els.reconnectBtn.addEventListener('click', () => postJson('/api/reconnect').catch(() => {}));
 
 for (const btn of document.querySelectorAll('[data-action]')) {
   btn.addEventListener('click', () => {
-    postJson('/api/test-action', { action: btn.dataset.action });
+    postJson('/api/test-action', { action: btn.dataset.action }).catch(() => {});
   });
 }
