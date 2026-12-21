@@ -4,6 +4,10 @@ Tilt an MPU6050 sensor to scroll and change the volume on a Windows laptop. An A
 
 No cloud service, no npm dependencies, and no Arduino libraries beyond the built-in `Wire.h`.
 
+![Tilting the sensor to scroll the Spotify web player](assets/demo.gif)
+
+*The sensor in hand scrolling Spotify's home feed on the laptop running the bridge.*
+
 ## What it does
 
 - Reads an MPU6050 over I2C and streams filtered pitch and roll at 50 Hz as JSON lines over USB serial.
