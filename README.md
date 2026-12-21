@@ -58,6 +58,8 @@ MPU6050 --I2C--> Arduino Uno --USB serial (115200, JSON lines)--> win-bridge.ps1
 
 ## Setup
 
+You need Windows for the scroll and volume side, an Arduino IDE or the Arduino CLI to flash the Uno, and Node.js 18 or newer (this was built on v24.20.0). The server uses ES modules and top-level `await`, and the tests run on the built-in `node --test`. There are no npm dependencies, so there is no `npm install` step.
+
 1. **Wire the sensor** as in the table above, with the Uno unplugged.
 2. **Flash the firmware.** Open `firmware/mpu6050-gesture/mpu6050-gesture.ino` in the Arduino IDE, select Arduino Uno and the right port, and upload. The bundled `sketch.yaml` pins `arduino:avr:uno` and `COM4` if you use the Arduino CLI. The built-in LED turns on once the sensor is streaming.
 3. **Close the Serial Monitor.** Only one program can hold a COM port, so the bridge reports `COM_BUSY` if the IDE still has it open.
