@@ -6,7 +6,7 @@ No cloud service, no npm dependencies, and no Arduino libraries beyond the built
 
 ![Tilting the sensor to scroll the Spotify web player](assets/demo.gif)
 
-*The sensor in hand scrolling Spotify's home feed on the laptop running the bridge.*
+*The sensor in hand scrolling youtube's home feed on the laptop running the bridge.*
 
 ## What it does
 
